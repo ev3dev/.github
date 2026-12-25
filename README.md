@@ -2,7 +2,7 @@
 
 ## `debian-package.yml`
 
-Builds a Debian package for `amd64` and `armel` and checks that it installs.
+Builds a Debian package for `armel` (the EV3) and checks that it installs.
 When a tag is pushed, it also publishes the package on archive.ev3dev.org.
 
 Add this to the package's repository as `.github/workflows/package.yml`:
