@@ -68,7 +68,7 @@ jobs:
             machine: linux64
           - arch: armel
             platform: linux/arm/v5
-            runner: ubuntu-24.04-arm # can run 32-bit ARM without emulation
+            runner: ubuntu-24.04-arm # most of these can run 32-bit ARM without emulation
             machine: linux32 # otherwise uname says aarch64
     name: build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -84,6 +84,18 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Check if this machine can run the image
+        id: native
+        run: |
+          if docker run --rm --platform "$PLATFORM" "$IMAGE" true; then
+            echo "works=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This machine cannot run $PLATFORM, so the build uses slower emulation"
+          fi
+      - uses: docker/setup-qemu-action@v3
+        if: steps.native.outputs.works != 'true'
+        with:
+          platforms: arm
       - name: Prepare the package sources
         run: |
           mkdir -p "$RUNNER_TEMP/apt/sources.list.d" "$RUNNER_TEMP/out"
