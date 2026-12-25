@@ -64,13 +64,18 @@ jobs:
         include:
           - arch: amd64
             platform: linux/amd64
+            runner: ubuntu-24.04
+            machine: linux64
           - arch: armel
             platform: linux/arm/v5
+            runner: ubuntu-24.04-arm # can run 32-bit ARM without emulation
+            machine: linux32 # otherwise uname says aarch64
     name: build (${{ matrix.arch }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     env:
       ARCH: ${{ matrix.arch }}
       PLATFORM: ${{ matrix.platform }}
+      MACHINE: ${{ matrix.machine }}
       IMAGE: debian:${{ needs.version.outputs.distribution }}
       DISTRIBUTION: ${{ needs.version.outputs.distribution }}
       USE_EV3DEV_ARCHIVE: ${{ inputs.use-ev3dev-archive }}
@@ -79,10 +84,6 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - uses: docker/setup-qemu-action@v3
-        if: matrix.arch != 'amd64'
-        with:
-          platforms: arm
       - name: Prepare the package sources
         run: |
           mkdir -p "$RUNNER_TEMP/apt/sources.list.d" "$RUNNER_TEMP/out"
@@ -94,7 +95,8 @@ jobs:
       - name: Build
         run: |
           docker run --rm -i --platform "$PLATFORM" -e ARCH -v "$PWD:/src:ro" \
-            -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/out:/out" "$IMAGE" bash -eux << 'EOF'
+            -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/out:/out" "$IMAGE" \
+            setarch "$MACHINE" bash -eux << 'EOF'
           export DEBIAN_FRONTEND=noninteractive
           cp /apt/sources.list.d/* /etc/apt/sources.list.d/ 2> /dev/null || true
           apt-get update -q
@@ -115,6 +117,19 @@ jobs:
           fi
           apt-get build-dep -qy --no-install-recommends ./ < /dev/null
           dpkg-buildpackage --build="$types" --no-sign < /dev/null
+          if [ "$ARCH" = armel ]; then
+            # The build machine is newer than the EV3, which has an ARMv5 processor.
+            set +x
+            for deb in /build/*.deb; do dpkg-deb -x "$deb" /build/check; done
+            find /build/check -type f | while read -r file; do
+              cpu="$(readelf -A "$file" 2> /dev/null | sed -n 's/^ *Tag_CPU_arch: //p')"
+              case "$cpu" in
+                '') ;;
+                v4T | v5T | v5TE | v5TEJ) echo "$cpu ${file#/build/check}" ;;
+                *) echo "::error::${file#/build/check} is for $cpu, but the EV3 is v5TEJ"; exit 1 ;;
+              esac
+            done
+          fi
           find /build -maxdepth 1 -type f -exec cp -t /out {} +
           EOF
           ls -l "$RUNNER_TEMP/out"
