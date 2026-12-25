@@ -36,10 +36,18 @@ jobs:
           persist-credentials: false
       - name: Read the changelog
         id: changelog
+        env:
+          BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |
-          for field in Source Version Distribution; do
+          for field in Source Version; do
             echo "${field,,}=$(dpkg-parsechangelog -S $field)" >> "$GITHUB_OUTPUT"
           done
+          distribution="$(dpkg-parsechangelog -S Distribution)"
+          # Between releases, the name of the branch says what to build for.
+          if [ "$distribution" = UNRELEASED ] && [ "$GITHUB_REF_TYPE" = branch ]; then
+            distribution="${BRANCH#ev3dev-}"
+          fi
+          echo "distribution=$distribution" >> "$GITHUB_OUTPUT"
       - name: Check that the tag matches the changelog
         if: github.ref_type == 'tag'
         env:
