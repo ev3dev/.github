@@ -75,7 +75,6 @@ jobs:
     env:
       ARCH: ${{ matrix.arch }}
       PLATFORM: ${{ matrix.platform }}
-      MACHINE: ${{ matrix.machine }}
       IMAGE: debian:${{ needs.version.outputs.distribution }}
       DISTRIBUTION: ${{ needs.version.outputs.distribution }}
       USE_EV3DEV_ARCHIVE: ${{ inputs.use-ev3dev-archive }}
@@ -105,6 +104,9 @@ jobs:
               > "$RUNNER_TEMP/apt/sources.list.d/ev3dev.list"
           fi
       - name: Build
+        env:
+          # A machine that cannot run 32-bit ARM refuses linux32, but emulation does not need it.
+          MACHINE: ${{ steps.native.outputs.works == 'true' && matrix.machine || 'linux64' }}
         run: |
           docker run --rm -i --platform "$PLATFORM" -e ARCH -v "$PWD:/src:ro" \
             -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/out:/out" "$IMAGE" \
