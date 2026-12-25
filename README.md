@@ -15,6 +15,7 @@ on:
     branches: [ev3dev-trixie]
     tags: ['ev3dev-trixie/*']
   pull_request:
+  workflow_dispatch: # dry run of a release
 
 permissions:
   contents: read
@@ -22,11 +23,13 @@ permissions:
 jobs:
   package:
     uses: ev3dev/.github/.github/workflows/debian-package.yml@v1
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
     secrets: inherit
 ```
 
-If the package needs other ev3dev packages, add `with: { use-ev3dev-archive: true }`
-to the job.
+If the package needs other ev3dev packages, add `use-ev3dev-archive: true`
+under `with:`.
 
 ### Making a release
 
@@ -34,7 +37,9 @@ to the job.
    release. The name there does not matter: the workflow signs the upload.
    If there is a `CMakeLists.txt`, `project(... VERSION ...)` must have the same
    version, on one line.
-2. Push a tag with the distribution and version from the changelog, for example
+2. Optional: start the workflow by hand from the Actions tab for a dry run. It
+   does everything except uploading the package.
+3. Push a tag with the distribution and version from the changelog, for example
    `ev3dev-trixie/1.4.4`.
 
 ### Secrets

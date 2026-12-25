@@ -10,6 +10,10 @@ on:
         description: Also use packages from archive.ev3dev.org to build and test
         type: boolean
         default: false
+      dry-run:
+        description: Do everything for a release except uploading the package
+        type: boolean
+        default: false
     secrets:
       UPLOAD_GPG_KEY:
         description: Key that signs the upload
@@ -42,7 +46,7 @@ jobs:
           EXPECTED: ev3dev-${{ steps.changelog.outputs.distribution }}/${{ steps.changelog.outputs.version }}
         run: test "$GITHUB_REF_NAME" = "$EXPECTED"
       - name: Check that the CMake version matches the changelog
-        if: github.ref_type == 'tag' && hashFiles('CMakeLists.txt') != ''
+        if: (github.ref_type == 'tag' || inputs.dry-run) && hashFiles('CMakeLists.txt') != ''
         env:
           VERSION: ${{ steps.changelog.outputs.version }}
         run: |
@@ -131,7 +135,7 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.dry-run
     needs: [version, build]
     runs-on: ubuntu-24.04
     environment: archive
@@ -154,6 +158,7 @@ jobs:
       - name: Upload
         env:
           UPLOAD_SSH_KEY: ${{ secrets.UPLOAD_SSH_KEY }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           install -m 600 /dev/null "$RUNNER_TEMP/key"
           echo "$UPLOAD_SSH_KEY" > "$RUNNER_TEMP/key"
@@ -168,9 +173,14 @@ jobs:
             find . -type f -name '*.changes' -printf 'put %f %f.part\nrename %f.part %f\n'
           } > "$RUNNER_TEMP/batch"
           cat "$RUNNER_TEMP/batch"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: only logging in, not uploading"
+            printf 'cd debian\nls -l\n' > "$RUNNER_TEMP/batch"
+          fi
           sftp -b "$RUNNER_TEMP/batch" -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" ev3dev-upload@reprepro.ev3dev.org
       - name: Wait for the packages to appear in the archive
+        if: ${{ !inputs.dry-run }}
         env:
           DISTRIBUTION: ${{ needs.version.outputs.distribution }}
         run: |
