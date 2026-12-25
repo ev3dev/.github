@@ -32,6 +32,7 @@ to the job.
 
 1. Make sure that the top changelog entry has the version and distribution to
    release. The name there does not matter: the workflow signs the upload.
+   If `CMakeLists.txt` has a version, it must be the same.
 2. Push a tag with the distribution and version from the changelog, for example
    `ev3dev-trixie/1.4.4`.
 
