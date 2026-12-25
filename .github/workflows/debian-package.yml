@@ -119,12 +119,13 @@ jobs:
           set +x
           for deb in /build/*.deb; do dpkg-deb -x "$deb" /build/check; done
           find /build/check -type f | while read -r file; do
-            cpu="$(readelf -A "$file" 2> /dev/null | sed -n 's/^ *Tag_CPU_arch: //p')"
-            case "$cpu" in
-              '') ;;
-              v4T | v5T | v5TE | v5TEJ) echo "$cpu ${file#/build/check}" ;;
-              *) echo "::error::${file#/build/check} is for $cpu, but the EV3 is v5TEJ"; exit 1 ;;
-            esac
+            # A static library has one line for each object file in it.
+            for cpu in $(readelf -A "$file" 2> /dev/null | sed -n 's/^ *Tag_CPU_arch: //p' | sort -u); do
+              case "$cpu" in
+                v4T | v5T | v5TE | v5TEJ) echo "$cpu ${file#/build/check}" ;;
+                *) echo "::error::${file#/build/check} is for $cpu, but the EV3 is v5TEJ"; exit 1 ;;
+              esac
+            done
           done
           find /build -maxdepth 1 -type f -exec cp -t /out {} +
           EOF
