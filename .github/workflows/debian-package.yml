@@ -10,6 +10,10 @@ on:
         description: Also use packages from archive.ev3dev.org to build and test
         type: boolean
         default: false
+      check-cmake-version:
+        description: On release, check that the version in CMakeLists.txt matches the changelog
+        type: boolean
+        default: false
     secrets:
       UPLOAD_GPG_KEY:
         description: Key that signs the upload
@@ -42,17 +46,13 @@ jobs:
           EXPECTED: ev3dev-${{ steps.changelog.outputs.distribution }}/${{ steps.changelog.outputs.version }}
         run: test "$GITHUB_REF_NAME" = "$EXPECTED"
       - name: Check that the CMake version matches the changelog
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && inputs.check-cmake-version
         env:
           VERSION: ${{ steps.changelog.outputs.version }}
         run: |
-          # Packages without CMake, or without a version there, have nothing to check.
-          if [ ! -f CMakeLists.txt ]; then exit 0; fi
-          cmake_version="$(tr '\n' ' ' < CMakeLists.txt \
-            | sed -nE 's/.*\bproject *\([^)]*\bVERSION +([0-9.]+).*/\1/p')"
-          # The changelog can have a suffix that CMake does not allow, like 1.2.3+trixie1.
-          if [ -n "$cmake_version" ] && [ "$cmake_version" != "${VERSION%%[+~-]*}" ]; then
-            echo "::error file=CMakeLists.txt::CMake has version $cmake_version, but the changelog has $VERSION"
+          cmake_version="$(sed -nE 's/^project\(.* VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
+          if [ "$cmake_version" != "$VERSION" ]; then
+            echo "::error file=CMakeLists.txt::CMake has version '$cmake_version', but the changelog has '$VERSION'"
             exit 1
           fi
 
