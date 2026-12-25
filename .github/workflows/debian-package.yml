@@ -1,0 +1,184 @@
+name: Debian package
+
+# Builds and tests a Debian package. When a tag is pushed, it also uploads the
+# package to archive.ev3dev.org. See README.md for how to use it.
+
+on:
+  workflow_call:
+    inputs:
+      use-ev3dev-archive:
+        description: Also use packages from archive.ev3dev.org to build and test
+        type: boolean
+        default: false
+    secrets:
+      UPLOAD_GPG_KEY:
+        description: Key that signs the upload
+      UPLOAD_SSH_KEY:
+        description: Key that logs in to the upload server
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      source: ${{ steps.changelog.outputs.source }}
+      version: ${{ steps.changelog.outputs.version }}
+      distribution: ${{ steps.changelog.outputs.distribution }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the changelog
+        id: changelog
+        run: |
+          for field in Source Version Distribution; do
+            echo "${field,,}=$(dpkg-parsechangelog -S $field)" >> "$GITHUB_OUTPUT"
+          done
+      - name: Check that the tag matches the changelog
+        if: github.ref_type == 'tag'
+        env:
+          EXPECTED: ev3dev-${{ steps.changelog.outputs.distribution }}/${{ steps.changelog.outputs.version }}
+        run: test "$GITHUB_REF_NAME" = "$EXPECTED"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: armel
+            platform: linux/arm/v5
+    name: build (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    env:
+      ARCH: ${{ matrix.arch }}
+      PLATFORM: ${{ matrix.platform }}
+      IMAGE: debian:${{ needs.version.outputs.distribution }}
+      DISTRIBUTION: ${{ needs.version.outputs.distribution }}
+      USE_EV3DEV_ARCHIVE: ${{ inputs.use-ev3dev-archive }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch != 'amd64'
+        with:
+          platforms: arm
+      - name: Prepare the package sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/apt/sources.list.d" "$RUNNER_TEMP/out"
+          if [ "$USE_EV3DEV_ARCHIVE" = true ]; then
+            curl -fsSLo "$RUNNER_TEMP/apt/ev3dev.asc" https://raw.githubusercontent.com/ev3dev/ev3dev-archive-keyring/HEAD/ppa.lechnology.com.key
+            echo "deb [signed-by=/apt/ev3dev.asc] http://archive.ev3dev.org/debian $DISTRIBUTION main" \
+              > "$RUNNER_TEMP/apt/sources.list.d/ev3dev.list"
+          fi
+      - name: Build
+        run: |
+          docker run --rm -i --platform "$PLATFORM" -e ARCH -v "$PWD:/src:ro" \
+            -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/out:/out" "$IMAGE" bash -eux << 'EOF'
+          export DEBIAN_FRONTEND=noninteractive
+          cp /apt/sources.list.d/* /etc/apt/sources.list.d/ 2> /dev/null || true
+          apt-get update -q
+          apt-get install -qy --no-install-recommends build-essential debhelper < /dev/null
+          mkdir /build
+          cp -a /src /build/package
+          cd /build/package
+          # The source and the "Architecture: all" packages are built only once.
+          types=
+          if [ "$ARCH" = amd64 ]; then
+            types=source
+            if [ -n "$(dh_listpackages -i)" ]; then types=$types,all; fi
+          fi
+          if [ -n "$(dh_listpackages -a 2> /dev/null)" ]; then types=${types:+$types,}any; fi
+          if [ -z "$types" ]; then
+            echo "Nothing to build for $ARCH"
+            exit 0
+          fi
+          apt-get build-dep -qy --no-install-recommends ./ < /dev/null
+          dpkg-buildpackage --build="$types" --no-sign < /dev/null
+          find /build -maxdepth 1 -type f -exec cp -t /out {} +
+          EOF
+          ls -l "$RUNNER_TEMP/out"
+      - name: Install the packages on a clean system
+        run: |
+          docker run --rm -i --platform "$PLATFORM" -v "$RUNNER_TEMP/apt:/apt:ro" \
+            -v "$RUNNER_TEMP/out:/out:ro" "$IMAGE" bash -eux << 'EOF'
+          export DEBIAN_FRONTEND=noninteractive
+          ls /out/*.deb || exit 0
+          cp /apt/sources.list.d/* /etc/apt/sources.list.d/ 2> /dev/null || true
+          apt-get update -q
+          apt-get install -qy --no-install-recommends /out/*.deb < /dev/null
+          EOF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: ignore
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    environment: archive
+    steps:
+      # This job has the keys, so it must not run anything from the package.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: upload
+          merge-multiple: true
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y --no-install-recommends devscripts
+      - name: Sign the upload
+        env:
+          UPLOAD_GPG_KEY: ${{ secrets.UPLOAD_GPG_KEY }}
+        run: |
+          gpg --batch --import <<< "$UPLOAD_GPG_KEY"
+          key="$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          debsign --no-conf "-k$key" upload/*.changes
+      - name: Upload
+        env:
+          UPLOAD_SSH_KEY: ${{ secrets.UPLOAD_SSH_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/key"
+          echo "$UPLOAD_SSH_KEY" > "$RUNNER_TEMP/key"
+          echo "reprepro.ev3dev.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDxuG1yH3xYwbqW6igXaQFiNUxkq7KOhX7UUlaN6Kmwf" \
+            > "$RUNNER_TEMP/known_hosts"
+          cd upload
+          # The server starts processing as soon as it sees a .changes file, so
+          # everything else goes first.
+          {
+            echo "cd debian"
+            find . -type f ! -name '*.changes' -printf 'put %f\n'
+            find . -type f -name '*.changes' -printf 'put %f %f.part\nrename %f.part %f\n'
+          } > "$RUNNER_TEMP/batch"
+          cat "$RUNNER_TEMP/batch"
+          sftp -b "$RUNNER_TEMP/batch" -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" ev3dev-upload@reprepro.ev3dev.org
+      - name: Wait for the packages to appear in the archive
+        env:
+          DISTRIBUTION: ${{ needs.version.outputs.distribution }}
+        run: |
+          cd upload
+          for deb in *.deb; do
+            name="$(dpkg-deb -f "$deb" Package)"
+            version="$(dpkg-deb -f "$deb" Version)"
+            arch="$(dpkg-deb -f "$deb" Architecture)"
+            if [ "$arch" = all ]; then arch=armel; fi
+            url="http://archive.ev3dev.org/debian/dists/$DISTRIBUTION/main/binary-$arch/Packages.gz"
+            for _ in $(seq 20); do
+              if curl -fsS "$url" | gunzip | awk -v n="$name" -v v="$version" \
+                '$1 == "Package:" { p = $2 } $1 == "Version:" && p == n && $2 == v { f = 1 } END { exit !f }'; then
+                echo "$name $version is in the archive for $arch"
+                continue 2
+              fi
+              sleep 15
+            done
+            echo "::error::$name $version did not appear in the archive for $arch"
+            exit 1
+          done
