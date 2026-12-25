@@ -25,16 +25,15 @@ jobs:
     secrets: inherit
 ```
 
-Options, to add to the job under `with:`:
-
-- `use-ev3dev-archive: true` if the package needs other ev3dev packages.
-- `check-cmake-version: true` to check on release that `project(... VERSION ...)`
-  in `CMakeLists.txt` matches the changelog. It must be on one line.
+If the package needs other ev3dev packages, add `with: { use-ev3dev-archive: true }`
+to the job.
 
 ### Making a release
 
 1. Make sure that the top changelog entry has the version and distribution to
    release. The name there does not matter: the workflow signs the upload.
+   If there is a `CMakeLists.txt`, `project(... VERSION ...)` must have the same
+   version, on one line.
 2. Push a tag with the distribution and version from the changelog, for example
    `ev3dev-trixie/1.4.4`.
 

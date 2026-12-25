@@ -10,10 +10,6 @@ on:
         description: Also use packages from archive.ev3dev.org to build and test
         type: boolean
         default: false
-      check-cmake-version:
-        description: On release, check that the version in CMakeLists.txt matches the changelog
-        type: boolean
-        default: false
     secrets:
       UPLOAD_GPG_KEY:
         description: Key that signs the upload
@@ -46,11 +42,11 @@ jobs:
           EXPECTED: ev3dev-${{ steps.changelog.outputs.distribution }}/${{ steps.changelog.outputs.version }}
         run: test "$GITHUB_REF_NAME" = "$EXPECTED"
       - name: Check that the CMake version matches the changelog
-        if: github.ref_type == 'tag' && inputs.check-cmake-version
+        if: github.ref_type == 'tag' && hashFiles('CMakeLists.txt') != ''
         env:
           VERSION: ${{ steps.changelog.outputs.version }}
         run: |
-          cmake_version="$(sed -nE 's/^project\(.* VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
+          cmake_version="$(sed -nE 's/^project *\(.* VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
           if [ "$cmake_version" != "$VERSION" ]; then
             echo "::error file=CMakeLists.txt::CMake has version '$cmake_version', but the changelog has '$VERSION'"
             exit 1
