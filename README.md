@@ -48,7 +48,25 @@ version.
 3. Push a tag with the distribution and version from the changelog, for example
    `ev3dev-trixie/1.4.4`.
 
-### Secrets
+## `upload.yml`
+
+The part of `debian-package.yml` that publishes the package. Use it for packages
+that are built in another way, such as the kernel. The job before it must upload
+an artifact named `package` with the `.changes` file and everything that the file
+lists:
+
+```yaml
+  publish:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: build
+    uses: ev3dev/.github/.github/workflows/upload.yml@v1
+    with:
+      distribution: trixie
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
+```
+
+## Secrets
 
 Publishing needs `UPLOAD_GPG_KEY` and `UPLOAD_SSH_KEY`, either for the
 organization or in the `archive` environment of the package's repository. The

@@ -170,67 +170,8 @@ jobs:
   publish:
     if: github.ref_type == 'tag' || inputs.dry-run
     needs: [version, build]
-    runs-on: ubuntu-24.04
-    environment: archive
-    steps:
-      # This job has the keys, so it must not run anything from the package.
-      - uses: actions/download-artifact@v8
-        with:
-          name: package
-          path: upload
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y --no-install-recommends devscripts
-      - name: Sign the upload
-        env:
-          UPLOAD_GPG_KEY: ${{ secrets.UPLOAD_GPG_KEY }}
-        run: |
-          gpg --batch --import <<< "$UPLOAD_GPG_KEY"
-          key="$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
-          debsign --no-conf "-k$key" upload/*.changes
-      - name: Upload
-        env:
-          UPLOAD_SSH_KEY: ${{ secrets.UPLOAD_SSH_KEY }}
-          DRY_RUN: ${{ inputs.dry-run }}
-        run: |
-          install -m 600 /dev/null "$RUNNER_TEMP/key"
-          echo "$UPLOAD_SSH_KEY" > "$RUNNER_TEMP/key"
-          echo "reprepro.ev3dev.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDxuG1yH3xYwbqW6igXaQFiNUxkq7KOhX7UUlaN6Kmwf" \
-            > "$RUNNER_TEMP/known_hosts"
-          cd upload
-          # The server starts processing as soon as it sees a .changes file, so
-          # everything else goes first.
-          {
-            echo "cd debian"
-            find . -type f ! -name '*.changes' -printf 'put %f\n'
-            find . -type f -name '*.changes' -printf 'put %f %f.part\nrename %f.part %f\n'
-          } > "$RUNNER_TEMP/batch"
-          cat "$RUNNER_TEMP/batch"
-          if [ "$DRY_RUN" = true ]; then
-            echo "Dry run: only logging in, not uploading"
-            printf 'cd debian\nls -l\n' > "$RUNNER_TEMP/batch"
-          fi
-          sftp -b "$RUNNER_TEMP/batch" -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes \
-            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" ev3dev-upload@reprepro.ev3dev.org
-      - name: Wait for the packages to appear in the archive
-        if: ${{ !inputs.dry-run }}
-        env:
-          DISTRIBUTION: ${{ needs.version.outputs.distribution }}
-        run: |
-          cd upload
-          for deb in *.deb; do
-            name="$(dpkg-deb -f "$deb" Package)"
-            version="$(dpkg-deb -f "$deb" Version)"
-            arch="$(dpkg-deb -f "$deb" Architecture)"
-            if [ "$arch" = all ]; then arch=armel; fi
-            url="http://archive.ev3dev.org/debian/dists/$DISTRIBUTION/main/binary-$arch/Packages.gz"
-            for _ in $(seq 20); do
-              if curl -fsS "$url" | gunzip | awk -v n="$name" -v v="$version" \
-                '$1 == "Package:" { p = $2 } $1 == "Version:" && p == n && $2 == v { f = 1 } END { exit !f }'; then
-                echo "$name $version is in the archive for $arch"
-                continue 2
-              fi
-              sleep 15
-            done
-            echo "::error::$name $version did not appear in the archive for $arch"
-            exit 1
-          done
+    uses: ./.github/workflows/upload.yml
+    with:
+      distribution: ${{ needs.version.outputs.distribution }}
+      dry-run: ${{ inputs.dry-run }}
+    secrets: inherit
