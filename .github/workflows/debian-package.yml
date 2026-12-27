@@ -64,7 +64,10 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           EXPECTED: ev3dev-${{ steps.changelog.outputs.distribution }}/${{ steps.changelog.outputs.version }}
-        run: test "$GITHUB_REF_NAME" = "$EXPECTED"
+        run: |
+          # Git does not allow ~ and : in a tag, so replace them like gbp does.
+          EXPECTED="$(tr '~:' '_%' <<< "$EXPECTED")"
+          test "$GITHUB_REF_NAME" = "$EXPECTED"
       - name: Check that the CMake version matches the changelog
         if: (github.ref_type == 'tag' || inputs.dry-run) && hashFiles('CMakeLists.txt') != ''
         env:
