@@ -10,6 +10,10 @@ on:
         description: Also use packages from archive.ev3dev.org to build and test
         type: boolean
         default: false
+      upstream-tarballs:
+        description: Make the upstream tarballs with gbp export-orig
+        type: boolean
+        default: false
       dry-run:
         description: Do everything for a release except uploading the package
         type: boolean
@@ -91,7 +95,7 @@ jobs:
           platforms: arm
       - name: Prepare the package sources
         run: |
-          mkdir -p "$RUNNER_TEMP"/apt/{apt.conf.d,sources.list.d} "$RUNNER_TEMP/out"
+          mkdir -p "$RUNNER_TEMP"/apt/{apt.conf.d,sources.list.d} "$RUNNER_TEMP"/{orig,out}
           if [ "$USE_EV3DEV_ARCHIVE" = true ]; then
             curl -fsSLo "$RUNNER_TEMP/apt/ev3dev.asc" https://raw.githubusercontent.com/ev3dev/ev3dev-archive-keyring/HEAD/ppa.lechnology.com.key
             echo "deb [signed-by=/apt/ev3dev.asc] http://archive.ev3dev.org/debian $DISTRIBUTION main" \
@@ -100,6 +104,15 @@ jobs:
             echo 'Acquire::http::User-Agent "Debian APT-HTTP/1.3 (ev3dev-ci)";' \
               > "$RUNNER_TEMP/apt/apt.conf.d/ev3dev-ci"
           fi
+      - name: Make the upstream tarballs
+        if: inputs.upstream-tarballs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends git-buildpackage pristine-tar
+          tag="$(gbp config export-orig.upstream-tag | cut -d= -f2)"
+          git fetch --depth 1 origin "refs/tags/${tag%%%*}*:refs/tags/${tag%%%*}*"
+          git fetch origin pristine-tar:pristine-tar
+          gbp export-orig --tarball-dir="$RUNNER_TEMP/orig"
       - name: Build
         env:
           # Without linux32, uname says aarch64. A machine that cannot run 32-bit
@@ -107,7 +120,8 @@ jobs:
           MACHINE: ${{ steps.native.outputs.works == 'true' && 'linux32' || 'linux64' }}
         run: |
           docker run --rm -i --platform "$PLATFORM" -v "$PWD:/src:ro" \
-            -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/out:/out" "$IMAGE" \
+            -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/orig:/orig:ro" \
+            -v "$RUNNER_TEMP/out:/out" "$IMAGE" \
             setarch "$MACHINE" bash -eux << 'EOF'
           export DEBIAN_FRONTEND=noninteractive
           cp /apt/sources.list.d/* /etc/apt/sources.list.d/ 2> /dev/null || true
@@ -116,9 +130,11 @@ jobs:
           apt-get install -qy --no-install-recommends build-essential debhelper < /dev/null
           mkdir /build
           cp -a /src /build/package
+          cp /orig/* /build/ 2> /dev/null || true
           cd /build/package
           apt-get build-dep -qy --no-install-recommends ./ < /dev/null
-          dpkg-buildpackage --no-sign < /dev/null
+          # -sa: always upload the upstream tarballs
+          dpkg-buildpackage --no-sign -sa < /dev/null
           # The build machine is newer than the EV3, which has an ARMv5 processor.
           set +x
           for deb in /build/*.deb; do dpkg-deb -x "$deb" /build/check; done

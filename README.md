@@ -31,6 +31,12 @@ jobs:
 If the package needs other ev3dev packages, add `use-ev3dev-archive: true`
 under `with:`.
 
+If the package needs upstream tarballs (`3.0 (quilt)` in `debian/source/format`),
+add `upstream-tarballs: true` under `with:`. This makes them with
+`gbp export-orig`. The repository needs `upstream-tag` and `pristine-tar = True`
+in `debian/gbp.conf`, a `pristine-tar` branch, and a tag for each upstream
+version.
+
 ### Making a release
 
 1. Make sure that the top changelog entry has the version and distribution to
