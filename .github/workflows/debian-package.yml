@@ -14,6 +14,14 @@ on:
         description: Make the upstream tarballs with gbp export-orig
         type: boolean
         default: false
+      build-profiles:
+        description: Debian build profiles, separated by spaces
+        type: string
+        default: ''
+      test-packages:
+        description: Packages to install as a test, separated by spaces, if they cannot all be installed together
+        type: string
+        default: ''
       dry-run:
         description: Do everything for a release except uploading the package
         type: boolean
@@ -119,8 +127,10 @@ jobs:
           # Without linux32, uname says aarch64. A machine that cannot run 32-bit
           # ARM refuses it, but emulation does not need it.
           MACHINE: ${{ steps.native.outputs.works == 'true' && 'linux32' || 'linux64' }}
+          DEB_BUILD_PROFILES: ${{ inputs.build-profiles }}
         run: |
           docker run --rm -i --platform "$PLATFORM" -v "$PWD:/src:ro" \
+            -e DEB_BUILD_PROFILES \
             -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/orig:/orig:ro" \
             -v "$RUNNER_TEMP/out:/out" "$IMAGE" \
             setarch "$MACHINE" bash -eux << 'EOF'
@@ -152,14 +162,18 @@ jobs:
           EOF
           ls -l "$RUNNER_TEMP/out"
       - name: Install the packages on a clean system
+        env:
+          TEST_PACKAGES: ${{ inputs.test-packages || '*' }}
         run: |
           docker run --rm -i --platform "$PLATFORM" -v "$RUNNER_TEMP/apt:/apt:ro" \
-            -v "$RUNNER_TEMP/out:/out:ro" "$IMAGE" bash -eux << 'EOF'
+            -v "$RUNNER_TEMP/out:/out:ro" -e TEST_PACKAGES "$IMAGE" bash -eux << 'EOF'
           export DEBIAN_FRONTEND=noninteractive
           cp /apt/sources.list.d/* /etc/apt/sources.list.d/ 2> /dev/null || true
           cp /apt/apt.conf.d/* /etc/apt/apt.conf.d/ 2> /dev/null || true
           apt-get update -q
-          apt-get install -qy --no-install-recommends /out/*.deb < /dev/null
+          read -ra packages <<< "$TEST_PACKAGES"
+          apt-get install -qy --no-install-recommends \
+            $(printf '/out/%s_*.deb ' "${packages[@]}") < /dev/null
           EOF
       - uses: actions/upload-artifact@v7
         with:

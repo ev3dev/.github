@@ -37,6 +37,11 @@ add `upstream-tarballs: true` under `with:`. This makes them with
 in `debian/gbp.conf`, a `pristine-tar` branch, and a tag for each upstream
 version.
 
+Two more options are for forks of large Debian packages. `build-profiles` turns
+off parts of the package, for example `stage1 nodoc nocheck`. `test-packages`
+lists the packages to install as a test. Use it if some of the packages cannot
+be installed together. By default, all of them are installed.
+
 ### Making a release
 
 1. Make sure that the top changelog entry has the version and distribution to
