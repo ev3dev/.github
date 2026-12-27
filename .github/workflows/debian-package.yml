@@ -79,7 +79,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
+          # The upstream tarballs do not have the submodules.
+          submodules: ${{ inputs.upstream-tarballs && 'false' || 'recursive' }}
           persist-credentials: false
       - name: Check if this machine can run the image
         id: native
