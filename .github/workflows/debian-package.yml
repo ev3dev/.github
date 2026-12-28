@@ -14,6 +14,10 @@ on:
         description: Make the upstream tarballs with gbp export-orig
         type: boolean
         default: false
+      cross-build:
+        description: Cross-compile on an x86 machine, without running the package's own tests
+        type: boolean
+        default: false
       build-profiles:
         description: Debian build profiles, separated by spaces
         type: string
@@ -81,10 +85,13 @@ jobs:
 
   build:
     needs: version
-    runs-on: ubuntu-24.04-arm # most of these can run 32-bit ARM without emulation
+    # Most of the arm machines can run 32-bit ARM without emulation.
+    runs-on: ${{ inputs.cross-build && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     env:
-      PLATFORM: linux/arm/v5 # Debian calls it armel
+      # Debian calls arm/v5 armel.
+      PLATFORM: ${{ inputs.cross-build && 'linux/amd64' || 'linux/arm/v5' }}
       IMAGE: debian:${{ needs.version.outputs.distribution }}
+      CROSS_BUILD: ${{ inputs.cross-build }}
       DISTRIBUTION: ${{ needs.version.outputs.distribution }}
       USE_EV3DEV_ARCHIVE: ${{ inputs.use-ev3dev-archive }}
     steps:
@@ -110,7 +117,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP"/apt/{apt.conf.d,sources.list.d} "$RUNNER_TEMP"/{orig,out}
           if [ "$USE_EV3DEV_ARCHIVE" = true ]; then
             curl -fsSLo "$RUNNER_TEMP/apt/ev3dev.asc" https://raw.githubusercontent.com/ev3dev/ev3dev-archive-keyring/HEAD/ppa.lechnology.com.key
-            echo "deb [signed-by=/apt/ev3dev.asc] http://archive.ev3dev.org/debian $DISTRIBUTION main" \
+            echo "deb [arch=armel signed-by=/apt/ev3dev.asc] http://archive.ev3dev.org/debian $DISTRIBUTION main" \
               > "$RUNNER_TEMP/apt/sources.list.d/ev3dev.list"
             # The archive's usage statistics leave out requests with this name.
             echo 'Acquire::http::User-Agent "Debian APT-HTTP/1.3 (ev3dev-ci)";' \
@@ -129,26 +136,38 @@ jobs:
         env:
           # Without linux32, uname says aarch64. A machine that cannot run 32-bit
           # ARM refuses it, but emulation does not need it.
-          MACHINE: ${{ steps.native.outputs.works == 'true' && 'linux32' || 'linux64' }}
+          MACHINE: ${{ steps.native.outputs.works == 'true' && !inputs.cross-build && 'linux32' || 'linux64' }}
           DEB_BUILD_PROFILES: ${{ inputs.build-profiles }}
         run: |
           docker run --rm -i --platform "$PLATFORM" -v "$PWD:/src:ro" \
-            -e DEB_BUILD_PROFILES \
+            -e DEB_BUILD_PROFILES -e CROSS_BUILD \
             -v "$RUNNER_TEMP/apt:/apt:ro" -v "$RUNNER_TEMP/orig:/orig:ro" \
             -v "$RUNNER_TEMP/out:/out" "$IMAGE" \
             setarch "$MACHINE" bash -eux << 'EOF'
           export DEBIAN_FRONTEND=noninteractive
           cp /apt/sources.list.d/* /etc/apt/sources.list.d/ 2> /dev/null || true
           cp /apt/apt.conf.d/* /etc/apt/apt.conf.d/ 2> /dev/null || true
+          arch=()
+          if [ "$CROSS_BUILD" = true ]; then
+            arch=(-a armel)
+            export DEB_BUILD_PROFILES="$DEB_BUILD_PROFILES cross nocheck" DEB_BUILD_OPTIONS=nocheck
+            dpkg --add-architecture armel
+            # Libraries need the same version for both architectures. The ev3dev archive
+            # only has armel, so take everything that Debian has from Debian.
+            printf '%s\n' 'Package: *' 'Pin: origin archive.ev3dev.org' 'Pin-Priority: 400' \
+              > /etc/apt/preferences.d/ev3dev
+            apt-get update -q
+            apt-get install -qy --no-install-recommends crossbuild-essential-armel < /dev/null
+          fi
           apt-get update -q
           apt-get install -qy --no-install-recommends build-essential debhelper < /dev/null
           mkdir /build
           cp -a /src /build/package
           cp /orig/* /build/ 2> /dev/null || true
           cd /build/package
-          apt-get build-dep -qy --no-install-recommends ./ < /dev/null
+          apt-get build-dep -qy --no-install-recommends "${arch[@]}" ./ < /dev/null
           # -sa: always upload the upstream tarballs
-          dpkg-buildpackage --no-sign -sa < /dev/null
+          dpkg-buildpackage --no-sign -sa "${arch[@]}" < /dev/null
           # The build machine is newer than the EV3, which has an ARMv5 processor.
           set +x
           for deb in /build/*.deb; do dpkg-deb -x "$deb" /build/check; done
@@ -164,6 +183,48 @@ jobs:
           find /build -maxdepth 1 -type f -exec cp -t /out {} +
           EOF
           ls -l "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+
+  test:
+    needs: [version, build]
+    runs-on: ubuntu-24.04-arm
+    env:
+      PLATFORM: linux/arm/v5
+      IMAGE: debian:${{ needs.version.outputs.distribution }}
+      DISTRIBUTION: ${{ needs.version.outputs.distribution }}
+      USE_EV3DEV_ARCHIVE: ${{ inputs.use-ev3dev-archive }}
+    steps:
+      - name: Check if this machine can run the image
+        id: native
+        run: |
+          if docker run --rm --platform "$PLATFORM" "$IMAGE" true; then
+            echo "works=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::This machine cannot run $PLATFORM, so the test uses slower emulation"
+          fi
+      - uses: docker/setup-qemu-action@v3
+        if: steps.native.outputs.works != 'true'
+        with:
+          platforms: arm
+      - name: Prepare the package sources
+        run: |
+          mkdir -p "$RUNNER_TEMP"/apt/{apt.conf.d,sources.list.d} "$RUNNER_TEMP/out"
+          if [ "$USE_EV3DEV_ARCHIVE" = true ]; then
+            curl -fsSLo "$RUNNER_TEMP/apt/ev3dev.asc" https://raw.githubusercontent.com/ev3dev/ev3dev-archive-keyring/HEAD/ppa.lechnology.com.key
+            echo "deb [arch=armel signed-by=/apt/ev3dev.asc] http://archive.ev3dev.org/debian $DISTRIBUTION main" \
+              > "$RUNNER_TEMP/apt/sources.list.d/ev3dev.list"
+            # The archive's usage statistics leave out requests with this name.
+            echo 'Acquire::http::User-Agent "Debian APT-HTTP/1.3 (ev3dev-ci)";' \
+              > "$RUNNER_TEMP/apt/apt.conf.d/ev3dev-ci"
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: ${{ runner.temp }}/out
       - name: Install the packages on a clean system
         env:
           TEST_PACKAGES: ${{ inputs.test-packages || '*' }}
@@ -178,15 +239,10 @@ jobs:
           apt-get install -qy --no-install-recommends \
             $(printf '/out/%s_*.deb ' "${packages[@]}") < /dev/null
           EOF
-      - uses: actions/upload-artifact@v7
-        with:
-          name: package
-          path: ${{ runner.temp }}/out/*
-          if-no-files-found: error
 
   publish:
     if: github.ref_type == 'tag' || inputs.dry-run
-    needs: [version, build]
+    needs: [version, build, test]
     uses: ./.github/workflows/upload.yml
     with:
       distribution: ${{ needs.version.outputs.distribution }}

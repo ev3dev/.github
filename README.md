@@ -31,6 +31,11 @@ jobs:
 If the package needs other ev3dev packages, add `use-ev3dev-archive: true`
 under `with:`.
 
+Add `cross-build: true` under `with:` to compile the package on an x86 machine.
+This is faster, because some of GitHub's ARM machines cannot run programs for the
+EV3 without emulation. It does not run the package's own tests. Tools that run
+during the build may need `:any` or `:native` in `Build-Depends`.
+
 If the package needs upstream tarballs (`3.0 (quilt)` in `debian/source/format`),
 add `upstream-tarballs: true` under `with:`. This makes them with
 `gbp export-orig`. The repository needs `upstream-tag` and `pristine-tar = True`
