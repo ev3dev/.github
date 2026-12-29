@@ -157,7 +157,8 @@ jobs:
             printf '%s\n' 'Package: *' 'Pin: origin archive.ev3dev.org' 'Pin-Priority: 400' \
               > /etc/apt/preferences.d/ev3dev
             apt-get update -q
-            apt-get install -qy --no-install-recommends crossbuild-essential-armel < /dev/null
+            # dpkg-shlibdeps needs libc6:armel, also if the package has no other libraries.
+            apt-get install -qy --no-install-recommends crossbuild-essential-armel libc6-dev:armel < /dev/null
           fi
           apt-get update -q
           apt-get install -qy --no-install-recommends build-essential debhelper < /dev/null
